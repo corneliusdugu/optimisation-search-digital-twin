@@ -1,0 +1,560 @@
+---
+title: "Optimisation Search and Digital Twin Analysis"
+author: "Cornelius Dugu"
+date: "2025-12-14"
+output: html_document
+---
+
+## Introduction
+
+This project explores optimisation and data mining techniques using a simulated farming system. 
+
+```{r}
+# Load required libraries
+library(ggplot2)
+library(plot3D)
+
+# Load digital twin functions
+source("src/optimisation_functions.R")
+```
+
+## Profit Landscape Definition
+
+```{r}
+# Define parameter ranges
+fert_vals  <- seq(0, 10, length.out = 120)
+water_vals <- seq(0, 10, length.out = 120)
+
+# Evaluate profit over the grid
+Z <- outer(fert_vals, water_vals, profit_fun)
+
+# Create a tidy grid data frame
+grid <- expand.grid(fert = fert_vals, water = water_vals)
+grid$profit <- as.vector(Z)
+```
+
+## Profit Landscape Visualisation (2D)
+
+```{r}
+p1 <- ggplot(grid, aes(x = fert, y = water, fill = profit)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low = "black",
+    mid = "grey60",
+    high = "white",
+    midpoint = median(grid$profit)
+  ) +
+  labs(
+    title = "Profit Landscape: Fertiliser vs Irrigation",
+    x = "Fertiliser (kg/ha)",
+    y = "Irrigation (mm)",
+    fill = "Profit"
+  ) +
+  theme_minimal()
+
+p1
+
+ggsave(
+  filename = "outputs/plots/profit_landscape_2d.png",
+  plot = p1,
+  width = 7,
+  height = 6
+)
+```
+
+## Random Search Optimisation
+
+```{r}
+set.seed(1)
+
+n_iter <- 400  # number of random experiments
+
+search <- data.frame(
+  fert  = runif(n_iter, 0, 10),
+  water = runif(n_iter, 0, 10)
+)
+
+# Evaluate profit for each random experiment
+search$profit <- with(search, profit_fun(fert, water))
+
+# Best solution found
+random_best <- search[which.max(search$profit), ]
+random_best
+```
+
+## Random Search Results Visualisation
+
+```{r}
+p2 <- ggplot(grid, aes(x = fert, y = water, fill = profit)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low = "black",
+    mid = "grey60",
+    high = "white",
+    midpoint = median(grid$profit)
+  ) +
+  geom_point(
+    data = search,
+    aes(x = fert, y = water),
+    colour = "red",
+    alpha = 0.4,
+    size = 1
+  ) +
+  geom_point(
+    data = random_best,
+    aes(x = fert, y = water),
+    colour = "blue",
+    size = 3
+  ) +
+  labs(
+    title = "Random Search on Profit Landscape",
+    subtitle = "Blue point shows best solution found",
+    x = "Fertiliser (kg/ha)",
+    y = "Irrigation (mm)",
+    fill = "Profit"
+  ) +
+  theme_minimal()
+
+# Display in the report
+p2
+
+# Save to disk for portfolio
+ggsave(
+  filename = "outputs/plots/random_search_landscape.png",
+  plot = p2,
+  width = 7,
+  height = 6
+)
+```
+
+## Preparing Data for Clustering
+
+```{r}
+# Scale fertiliser and irrigation so clustering is not biased
+search_scaled <- scale(search[, c("fert", "water")])
+```
+
+## Choosing Number of Clusters (Silhouette Method)
+
+```{r}
+library(cluster)
+
+# Compute average silhouette width for k = 2 to 10
+avg_sil <- numeric(9)
+
+for (k in 2:10) {
+  km  <- kmeans(search_scaled, centers = k, nstart = 1)
+  sil <- silhouette(km$cluster, dist(search_scaled))
+  avg_sil[k - 1] <- mean(sil[, 3])
+}
+
+avg_sil
+```
+
+## Silhouette Score Visualisation
+
+```{r}
+plot(
+  2:10,
+  avg_sil,
+  type = "b",
+  pch = 19,
+  xlab = "Number of clusters (k)",
+  ylab = "Average silhouette score",
+  main = "Silhouette Method for Random Search Data"
+)
+```
+
+
+## Choosing Number of Clusters (Elbow Method)
+
+```{r}
+# Compute total within-cluster sum of squares for k = 1 to 10
+wss <- numeric(10)
+
+for (k in 1:10) {
+  km <- kmeans(search_scaled, centers = k, nstart = 1)
+  wss[k] <- km$tot.withinss
+}
+```
+
+## Elbow Curve Visualisation
+
+```{r}
+plot(
+  1:10,
+  wss,
+  type = "b",
+  pch = 19,
+  xlab = "Number of clusters (k)",
+  ylab = "Total within-cluster sum of squares",
+  main = "Elbow Method for Random Search Data"
+)
+```
+
+## K-Means Clustering of Random Search Results
+
+```{r}
+set.seed(999)
+
+k <- 4
+
+km_model <- kmeans(search_scaled, centers = k, nstart = 10)
+
+# Add cluster labels to original data
+search$cluster <- factor(km_model$cluster)
+
+table(search$cluster)
+```
+
+## Clustered Random Search on Profit Landscape
+
+```{r}
+p3 <- ggplot(grid, aes(x = fert, y = water, fill = profit)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low = "black",
+    mid = "grey60",
+    high = "white",
+    midpoint = median(grid$profit)
+  ) +
+  geom_point(
+    data = search,
+    aes(x = fert, y = water, colour = cluster),
+    alpha = 0.7,
+    size = 1.5
+  ) +
+  labs(
+    title = "K-Means Clustering on Profit Landscape",
+    subtitle = paste("k =", k),
+    x = "Fertiliser (kg/ha)",
+    y = "Irrigation (mm)",
+    fill = "Profit",
+    colour = "Cluster"
+  ) +
+  theme_minimal()
+
+# Display in the report
+p3
+
+# Save to disk for portfolio
+ggsave(
+  filename = "outputs/plots/clustered_profit_landscape.png",
+  plot = p3,
+  width = 7,
+  height = 6
+)
+```
+
+## Hill Climbing Optimisation
+
+```{r}
+set.seed(2)
+
+# Random starting point
+hill_current <- data.frame(
+  fert  = runif(1, 0, 10),
+  water = runif(1, 0, 10)
+)
+
+hill_current$profit <- with(hill_current, profit_fun(fert, water))
+
+# Store the optimisation path
+hill_path <- hill_current
+
+# Hill climbing iterations
+for (i in 1:80) {
+
+  candidate <- hill_current
+
+  candidate$fert  <- pmin(10, pmax(0, candidate$fert  + rnorm(1, 0, 0.35)))
+  candidate$water <- pmin(10, pmax(0, candidate$water + rnorm(1, 0, 0.35)))
+
+  candidate$profit <- with(candidate, profit_fun(fert, water))
+
+  if (candidate$profit > hill_current$profit) {
+    hill_current <- candidate
+  }
+
+  hill_path <- rbind(hill_path, hill_current)
+}
+
+hill_current
+```
+
+## Hill Climber Path on Profit Landscape
+
+```{r}
+ggplot(grid, aes(x = fert, y = water, fill = profit)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low = "black",
+    mid = "grey60",
+    high = "white",
+    midpoint = median(grid$profit)
+  ) +
+  geom_path(
+    data = hill_path,
+    aes(x = fert, y = water),
+    colour = "blue",
+    linewidth = 1
+  ) +
+  geom_point(
+    data = hill_current,
+    aes(x = fert, y = water),
+    colour = "blue",
+    size = 3
+  ) +
+  labs(
+    title = "Hill Climber Path on Profit Landscape",
+    x = "Fertiliser (kg/ha)",
+    y = "Irrigation (mm)",
+    fill = "Profit"
+  ) +
+  theme_minimal()
+```
+
+## Hybrid Optimisation: Random Search + Hill Climbing
+
+```{r}
+# Start from best solution found by random search
+start <- random_best
+
+hybrid_current <- data.frame(
+  fert  = start$fert,
+  water = start$water
+)
+
+hybrid_current$profit <- with(hybrid_current, profit_fun(fert, water))
+
+# Store optimisation path
+hybrid_path <- hybrid_current
+
+# Hill climbing iterations
+for (i in 1:80) {
+
+  candidate <- hybrid_current
+
+  candidate$fert  <- pmin(10, pmax(0, candidate$fert  + rnorm(1, 0, 0.35)))
+  candidate$water <- pmin(10, pmax(0, candidate$water + rnorm(1, 0, 0.35)))
+
+  candidate$profit <- with(candidate, profit_fun(fert, water))
+
+  if (candidate$profit > hybrid_current$profit) {
+    hybrid_current <- candidate
+  }
+
+  hybrid_path <- rbind(hybrid_path, hybrid_current)
+}
+
+hybrid_current
+```
+
+## Hybrid Hill Climber Path on Profit Landscape
+
+```{r}
+ggplot(grid, aes(x = fert, y = water, fill = profit)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low = "black",
+    mid = "grey60",
+    high = "white",
+    midpoint = median(grid$profit)
+  ) +
+  geom_path(
+    data = hybrid_path,
+    aes(x = fert, y = water),
+    colour = "blue",
+    linewidth = 1
+  ) +
+  geom_point(
+    data = hybrid_current,
+    aes(x = fert, y = water),
+    colour = "blue",
+    size = 3
+  ) +
+  labs(
+    title = "Hybrid Hill Climber Path on Profit Landscape",
+    subtitle = "Initialised from best random search solution",
+    x = "Fertiliser (kg/ha)",
+    y = "Irrigation (mm)",
+    fill = "Profit"
+  ) +
+  theme_minimal()
+```
+
+## Multi-Start Hill Climbing
+
+```{r}
+set.seed(123)
+
+n_runs <- 50
+
+best_solution <- NULL
+best_profit   <- -Inf
+
+all_paths <- list()
+
+for (r in 1:n_runs) {
+
+  # Random start
+  current <- data.frame(
+    fert  = runif(1, 0, 10),
+    water = runif(1, 0, 10)
+  )
+
+  current$profit <- with(current, profit_fun(fert, water))
+  path <- current
+
+  # Hill climbing
+  for (i in 1:80) {
+
+    candidate <- current
+
+    candidate$fert  <- pmin(10, pmax(0, candidate$fert  + rnorm(1, 0, 0.35)))
+    candidate$water <- pmin(10, pmax(0, candidate$water + rnorm(1, 0, 0.35)))
+
+    candidate$profit <- with(candidate, profit_fun(fert, water))
+
+    if (candidate$profit > current$profit) {
+      current <- candidate
+    }
+
+    path <- rbind(path, current)
+  }
+
+  # Store path
+  path$run <- r
+  all_paths[[r]] <- path
+
+  # Track best solution
+  if (current$profit > best_profit) {
+    best_profit   <- current$profit
+    best_solution <- current
+    best_run      <- r
+  }
+}
+
+best_solution
+```
+
+## Multi-Start Hill Climber Paths on Profit Landscape
+
+```{r}
+all_paths_df <- do.call(rbind, all_paths)
+```
+
+```{r}
+p4 <- ggplot(grid, aes(x = fert, y = water, fill = profit)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low = "black",
+    mid = "grey60",
+    high = "white",
+    midpoint = median(grid$profit)
+  ) +
+  geom_path(
+    data = all_paths_df,
+    aes(x = fert, y = water, group = run),
+    colour = "blue",
+    alpha = 0.6,
+    linewidth = 0.8
+  ) +
+  geom_path(
+    data = subset(all_paths_df, run == best_run),
+    aes(x = fert, y = water),
+    colour = "red",
+    linewidth = 1.5
+  ) +
+  geom_point(
+    data = best_solution,
+    aes(x = fert, y = water),
+    colour = "red",
+    size = 3
+  ) +
+  labs(
+    title = "Multi-Start Hill Climber Paths",
+    subtitle = paste("Best run highlighted in red (Run", best_run, ")"),
+    x = "Fertiliser (kg/ha)",
+    y = "Irrigation (mm)",
+    fill = "Profit"
+  ) +
+  theme_minimal()
+
+# Display in the report
+p4
+
+# Save to disk for portfolio
+ggsave(
+  filename = "outputs/plots/multi_start_hill_climber_paths.png",
+  plot = p4,
+  width = 7,
+  height = 6
+)
+```
+
+## Surrogate Modelling Preparation
+
+```{r}
+# Dataset generated from random search
+surrogate_data <- search[, c("fert", "water", "profit")]
+
+# Quick structure check
+str(surrogate_data)
+```
+
+## Surrogate Modelling with Random Forest
+
+```{r}
+# Load package
+library(randomForest)
+
+set.seed(123)
+
+# Train random forest surrogate model
+rf_model <- randomForest(
+  profit ~ fert + water,
+  data = surrogate_data,
+  ntree = 200,
+  mtry = 2,
+  importance = TRUE
+)
+
+rf_model
+```
+
+## Variable Importance in Surrogate Model
+
+```{r}
+# Numeric importance values
+importance(rf_model)
+```
+
+## Surrogate Model Predicted Profit Landscape
+
+```{r}
+# Predict profit over the entire grid using the surrogate model
+grid$rf_pred <- predict(rf_model, newdata = grid)
+```
+
+```{r}
+ggplot(grid, aes(x = fert, y = water, fill = rf_pred)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low = "black",
+    mid = "grey60",
+    high = "white",
+    midpoint = median(grid$rf_pred)
+  ) +
+  labs(
+    title = "Random Forest Surrogate Predicted Profit Landscape",
+    x = "Fertiliser (kg/ha)",
+    y = "Irrigation (mm)",
+    fill = "Predicted Profit"
+  ) +
+  theme_minimal()
+```
+
+
+
+
